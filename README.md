@@ -19,6 +19,11 @@ The source of these scripts is in the [`tradingview`](tradingview/) folder. They
 | Fair Value Gaps MTF [alblanz] | Fair value gaps on the chart timeframe and one higher timeframe | [fvg_mtf.pine](tradingview/fvg_mtf.pine) | [TradingView](https://www.tradingview.com/script/6LTzdfnv-Fair-Value-Gaps-MTF-alblanz/) |
 | Market Structure BOS and CHoCH [alblanz] | Swing highs and lows, break of structure and change of character | [market_structure.pine](tradingview/market_structure.pine) | [TradingView](https://www.tradingview.com/script/jVlgBCwN-Market-Structure-BOS-and-CHoCH-alblanz/) |
 | Position Size Risk Calculator [alblanz] | Lot size from account risk, entry and stop, with currency conversion | [position_size.pine](tradingview/position_size.pine) | [TradingView](https://www.tradingview.com/script/8QCTC4t5-Position-Size-Risk-Calculator-alblanz/) |
+| Harmonic Patterns PRZ [alblanz] | XABCD harmonic patterns (Gartley, Bat, Butterfly, Crab) and the Potential Reversal Zone of the forming pattern | [harmonic_prz.pine](tradingview/harmonic_prz.pine) | [TradingView](https://www.tradingview.com/script/Cd62SrsP-Harmonic-Patterns-PRZ-alblanz/) |
+| Correlation Matrix Dashboard [alblanz] | Correlation of returns between up to eight symbols in one table | [correlation.pine](tradingview/correlation.pine) | [TradingView](https://www.tradingview.com/script/HYEqDRAB-Correlation-Matrix-Dashboard-alblanz/) |
+| Seasonality Monthly and Weekday [alblanz] | Average return and share of up periods by month and weekday | [seasonality.pine](tradingview/seasonality.pine) | [TradingView](https://www.tradingview.com/script/089DGube-Seasonality-Monthly-and-Weekday-alblanz/) |
+| Supply and Demand Zones MTF [alblanz] | Supply and demand zones on the chart timeframe and one higher timeframe | [supply_demand.pine](tradingview/supply_demand.pine) | [TradingView](https://www.tradingview.com/script/3ySHaDMN-Supply-and-Demand-Zones-MTF-alblanz/) |
+| Currency Strength Meter 28 Pairs [alblanz] | Strength of the eight major currencies from all 28 pairs, with a ranking table | [currency_strength.pine](tradingview/currency_strength.pine) | [TradingView](https://www.tradingview.com/script/e4LBr1AX-Currency-Strength-Meter-28-Pairs-alblanz/) |
 
 All scripts use confirmed bars only (no repainting of finished signals) and have an adjustable text size.
 

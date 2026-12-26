@@ -1,0 +1,139 @@
+//@version=6
+indicator("Supply and Demand Zones MTF [alblanz]", "S&D MTF [alblanz]", overlay=true, max_boxes_count=500)
+
+// ---------- inputs
+grpD    = "Detection"
+impMult = input.float(1.2, "Impulse candle body (x ATR 14)", minval=0.5, step=0.1, group=grpD)
+baseMax = input.float(0.6, "Base candle body at most (x ATR 14)", minval=0.1, step=0.05, group=grpD)
+maxTest = input.int(3, "Remove a zone after this many tests (0 = never)", minval=0, group=grpD)
+keepBrk = input.bool(false, "Keep broken zones on the chart", group=grpD)
+maxOpen = input.int(30, "Maximum zones on the chart", minval=2, maxval=200, group=grpD)
+
+grpH = "Higher timeframe"
+useH = input.bool(true, "Also show zones from a higher timeframe", group=grpH)
+htf  = input.timeframe("240", "Higher timeframe", group=grpH)
+
+grpS   = "Style"
+cDem   = input.color(color.new(#26a69a, 80), "Demand", group=grpS)
+cSup   = input.color(color.new(#ef5350, 80), "Supply", group=grpS)
+cDemH  = input.color(color.new(#2962ff, 80), "Higher TF demand", group=grpS)
+cSupH  = input.color(color.new(#ff9800, 80), "Higher TF supply", group=grpS)
+cBrk   = input.color(color.new(#787b86, 90), "Broken zone", group=grpS)
+showTx = input.bool(true, "Show zone text", group=grpS)
+showT  = input.bool(true, "Show table", group=grpS)
+tPos   = input.string("top right", "Table position", options=["top left", "top right", "bottom left", "bottom right"], group=grpS)
+szIn   = input.string("small", "Text size", options=["tiny", "small", "normal", "large", "huge"], group=grpS)
+
+sz  = szIn == "tiny" ? size.tiny : szIn == "normal" ? size.normal : szIn == "large" ? size.large : szIn == "huge" ? size.huge : size.small
+pos = tPos == "top left" ? position.top_left : tPos == "bottom left" ? position.bottom_left : tPos == "bottom right" ? position.bottom_right : position.top_right
+
+// ---------- storage
+type Zone
+    box    bx
+    float  top
+    float  bot
+    bool   demand
+    string tag
+    int    tests
+    bool   inside
+
+var array<Zone> zones = array.new<Zone>()
+
+tfText(string tf) =>
+    s = timeframe.in_seconds(tf)
+    s >= 86400 ? tf : s >= 3600 ? str.tostring(math.round(s / 3600)) + "H" : str.tostring(math.round(s / 60)) + "m"
+
+zoneText(Zone z) =>
+    showTx ? (z.demand ? "Demand" : "Supply") + (z.tag != "" ? " " + z.tag : "") + (z.tests > 0 ? " (" + str.tostring(z.tests) + (z.tests == 1 ? " test)" : " tests)") : "") : ""
+
+addZone(int t1, float top, float bot, bool demand, color c, string tag) =>
+    Zone z = Zone.new(na, top, bot, demand, tag, 0, false)
+    z.bx := box.new(t1, top, time, bot, xloc=xloc.bar_time, border_color=color.new(c, 40), bgcolor=c, text=zoneText(z), text_size=sz, text_color=color.new(c, 0), text_halign=text.align_left, text_valign=text.align_center)
+    array.push(zones, z)
+    if array.size(zones) > maxOpen
+        box.delete(array.shift(zones).bx)
+
+// ---------- update open zones (before new ones are added)
+atr = ta.atr(14)
+enterDem = false
+enterSup = false
+n = array.size(zones)
+if n > 0
+    for i = n - 1 to 0
+        z = array.get(zones, i)
+        broken = z.demand ? close < z.bot : close > z.top
+        if broken
+            if keepBrk
+                box.set_right(z.bx, time)
+                box.set_bgcolor(z.bx, cBrk)
+                box.set_border_color(z.bx, cBrk)
+                box.set_text_color(z.bx, color.new(color.gray, 30))
+            else
+                box.delete(z.bx)
+            array.remove(zones, i)
+        else
+            touching = high >= z.bot and low <= z.top
+            if touching and not z.inside
+                z.tests += 1
+                if z.demand
+                    enterDem := true
+                else
+                    enterSup := true
+            z.inside := touching
+            box.set_right(z.bx, time)
+            box.set_text(z.bx, zoneText(z))
+            if maxTest > 0 and z.tests >= maxTest and not touching
+                box.delete(z.bx)
+                array.remove(zones, i)
+
+// ---------- chart timeframe zones: small base candle followed by an impulse candle (closed bars only)
+body  = math.abs(close - open)
+body1 = math.abs(close[1] - open[1])
+isBase = body1 <= atr * baseMax
+newDem = barstate.isconfirmed and close > open and body >= atr * impMult and isBase
+newSup = barstate.isconfirmed and close < open and body >= atr * impMult and isBase
+if newDem
+    addZone(time[1], high[1], math.min(low[1], low), true, cDem, "")
+if newSup
+    addZone(time[1], math.max(high[1], high), low[1], false, cSup, "")
+
+// ---------- higher timeframe zones (completed candles only, no repainting)
+htfOk = useH and timeframe.in_seconds(htf) > timeframe.in_seconds(timeframe.period)
+[hDem, hSup, hTopD, hBotD, hTopS, hBotS, hT] = request.security(syminfo.tickerid, htf, [close[1] > open[1] and math.abs(close[1] - open[1]) >= ta.atr(14)[1] * impMult and math.abs(close[2] - open[2]) <= ta.atr(14)[1] * baseMax, close[1] < open[1] and math.abs(close[1] - open[1]) >= ta.atr(14)[1] * impMult and math.abs(close[2] - open[2]) <= ta.atr(14)[1] * baseMax, high[2], math.min(low[2], low[1]), math.max(high[2], high[1]), low[2], time[2]], lookahead=barmerge.lookahead_on)
+hNew = ta.change(hT) != 0
+if htfOk and hNew and hDem
+    addZone(hT, hTopD, hBotD, true, cDemH, tfText(htf))
+if htfOk and hNew and hSup
+    addZone(hT, hTopS, hBotS, false, cSupH, tfText(htf))
+
+// ---------- table
+var table tb = table.new(pos, 2, 4, bgcolor=color.new(color.black, 20), border_width=1, border_color=color.new(color.gray, 60))
+if barstate.islast and showT
+    nd = 0
+    ns = 0
+    float up = na
+    float dn = na
+    for z in zones
+        if z.demand
+            nd += 1
+            if z.top < close
+                dn := na(dn) ? z.top : math.max(dn, z.top)
+        else
+            ns += 1
+            if z.bot > close
+                up := na(up) ? z.bot : math.min(up, z.bot)
+    table.cell(tb, 0, 0, "Demand zones", text_color=color.silver, text_size=sz)
+    table.cell(tb, 1, 0, str.tostring(nd), text_color=color.white, text_size=sz)
+    table.cell(tb, 0, 1, "Supply zones", text_color=color.silver, text_size=sz)
+    table.cell(tb, 1, 1, str.tostring(ns), text_color=color.white, text_size=sz)
+    table.cell(tb, 0, 2, "Nearest supply above", text_color=color.silver, text_size=sz)
+    table.cell(tb, 1, 2, na(up) ? "-" : str.tostring(up, format.mintick), text_color=color.white, text_size=sz)
+    table.cell(tb, 0, 3, "Nearest demand below", text_color=color.silver, text_size=sz)
+    table.cell(tb, 1, 3, na(dn) ? "-" : str.tostring(dn, format.mintick), text_color=color.white, text_size=sz)
+
+// ---------- alerts
+alertcondition(newDem, "New demand zone", "A new demand zone formed")
+alertcondition(newSup, "New supply zone", "A new supply zone formed")
+alertcondition(enterDem, "Price entered a demand zone", "Price entered a demand zone")
+alertcondition(enterSup, "Price entered a supply zone", "Price entered a supply zone")
+plot(atr, "ATR 14", display=display.data_window)

@@ -1,0 +1,108 @@
+//@version=6
+indicator("Seasonality Monthly and Weekday [alblanz]", "Seasonality [alblanz]", overlay=true)
+
+// ---------- inputs
+yrs    = input.int(10, "Years of history", minval=1, maxval=50)
+showM  = input.bool(true, "Show month table")
+showW  = input.bool(true, "Show weekday table")
+wkEnd  = input.bool(false, "Include Saturday and Sunday")
+posMIn = input.string("middle left", "Month table position", options=["top left", "top right", "bottom left", "bottom right", "middle left", "middle right"])
+posWIn = input.string("middle right", "Weekday table position", options=["top left", "top right", "bottom left", "bottom right", "middle left", "middle right"])
+cUp    = input.color(#26a69a, "Positive color")
+cDn    = input.color(#ef5350, "Negative color")
+szIn   = input.string("small", "Text size", options=["tiny", "small", "normal", "large", "huge"])
+
+sz = szIn == "tiny" ? size.tiny : szIn == "normal" ? size.normal : szIn == "large" ? size.large : szIn == "huge" ? size.huge : size.small
+tpos(string p) =>
+    p == "top left" ? position.top_left : p == "top right" ? position.top_right : p == "bottom left" ? position.bottom_left : p == "middle left" ? position.middle_left : p == "middle right" ? position.middle_right : position.bottom_right
+
+// ---------- statistics on daily data (completed months and days only)
+stats(int n) =>
+    var array<float> sM = array.new<float>(12, 0.0)
+    var array<float> cM = array.new<float>(12, 0.0)
+    var array<float> uM = array.new<float>(12, 0.0)
+    var array<float> sW = array.new<float>(7, 0.0)
+    var array<float> cW = array.new<float>(7, 0.0)
+    var array<float> uW = array.new<float>(7, 0.0)
+    var float lastMC = na
+    if month(time_close) != month(time_close[1])
+        if not na(lastMC) and year(time_close[1]) > year(timenow) - n
+            r = (close[1] / lastMC - 1) * 100
+            m = month(time_close[1]) - 1
+            array.set(sM, m, array.get(sM, m) + r)
+            array.set(cM, m, array.get(cM, m) + 1)
+            if r > 0
+                array.set(uM, m, array.get(uM, m) + 1)
+        lastMC := close[1]
+    if not na(close[2]) and year(time_close[1]) > year(timenow) - n
+        r = (close[1] / close[2] - 1) * 100
+        d = dayofweek(time_close[1]) - 1
+        array.set(sW, d, array.get(sW, d) + r)
+        array.set(cW, d, array.get(cW, d) + 1)
+        if r > 0
+            array.set(uW, d, array.get(uW, d) + 1)
+    [sM, cM, uM, sW, cW, uW, month(time_close), dayofweek(time_close)]
+
+[sM, cM, uM, sW, cW, uW, nowM, nowD] = request.security(syminfo.tickerid, "D", stats(yrs), lookahead=barmerge.lookahead_off)
+
+shade(float v, float mx) =>
+    na(v) or mx == 0 ? color.new(color.gray, 85) : color.new(v >= 0 ? cUp : cDn, 85 - math.min(math.abs(v) / mx, 1) * 55)
+
+months = array.from("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+days   = array.from("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+
+var table tM = table.new(tpos(posMIn), 4, 13, bgcolor=color.new(color.black, 20), border_width=1, border_color=color.new(color.gray, 70))
+var table tW = table.new(tpos(posWIn), 4, 8, bgcolor=color.new(color.black, 20), border_width=1, border_color=color.new(color.gray, 70))
+
+if barstate.islast
+    if showM and not na(sM)
+        float mx = 0.0
+        for i = 0 to 11
+            c = array.get(cM, i)
+            if c > 0
+                mx := math.max(mx, math.abs(array.get(sM, i) / c))
+        table.cell(tM, 0, 0, "Month", text_color=color.silver, text_size=sz)
+        table.cell(tM, 1, 0, "Avg %", text_color=color.silver, text_size=sz)
+        table.cell(tM, 2, 0, "Up %", text_color=color.silver, text_size=sz)
+        table.cell(tM, 3, 0, "Years", text_color=color.silver, text_size=sz)
+        curM = nowM - 1
+        for i = 0 to 11
+            c = array.get(cM, i)
+            avg = c > 0 ? array.get(sM, i) / c : na
+            up  = c > 0 ? array.get(uM, i) / c * 100 : na
+            nm  = (i == curM ? "> " : "") + array.get(months, i)
+            table.cell(tM, 0, i + 1, nm, text_color=i == curM ? color.yellow : color.white, text_size=sz, text_halign=text.align_left)
+            table.cell(tM, 1, i + 1, na(avg) ? "-" : str.tostring(avg, "0.00"), text_color=color.white, bgcolor=shade(avg, mx), text_size=sz)
+            table.cell(tM, 2, i + 1, na(up) ? "-" : str.tostring(up, "0") + " %", text_color=color.white, text_size=sz)
+            table.cell(tM, 3, i + 1, str.tostring(c, "0"), text_color=color.silver, text_size=sz)
+    if showW and not na(sW)
+        float mx = 0.0
+        for i = 0 to 6
+            c = array.get(cW, i)
+            if c > 0
+                mx := math.max(mx, math.abs(array.get(sW, i) / c))
+        table.cell(tW, 0, 0, "Day", text_color=color.silver, text_size=sz)
+        table.cell(tW, 1, 0, "Avg %", text_color=color.silver, text_size=sz)
+        table.cell(tW, 2, 0, "Up %", text_color=color.silver, text_size=sz)
+        table.cell(tW, 3, 0, "Days", text_color=color.silver, text_size=sz)
+        curD = nowD - 1
+        r = 1
+        for k = 1 to 7
+            i = k % 7
+            c = array.get(cW, i)
+            weekend = i == 0 or i == 6
+            if (wkEnd or not weekend) and c > 0
+                avg = array.get(sW, i) / c
+                up  = array.get(uW, i) / c * 100
+                nm  = (i == curD ? "> " : "") + array.get(days, i)
+                table.cell(tW, 0, r, nm, text_color=i == curD ? color.yellow : color.white, text_size=sz, text_halign=text.align_left)
+                table.cell(tW, 1, r, str.tostring(avg, "0.000"), text_color=color.white, bgcolor=shade(avg, mx), text_size=sz)
+                table.cell(tW, 2, r, str.tostring(up, "0") + " %", text_color=color.white, text_size=sz)
+                table.cell(tW, 3, r, str.tostring(c, "0"), text_color=color.silver, text_size=sz)
+                r += 1
+
+// data window: average return of the current month and weekday
+curAvgM = not na(cM) and array.get(cM, month(time) - 1) > 0 ? array.get(sM, month(time) - 1) / array.get(cM, month(time) - 1) : na
+curAvgW = not na(cW) and array.get(cW, dayofweek(time) - 1) > 0 ? array.get(sW, dayofweek(time) - 1) / array.get(cW, dayofweek(time) - 1) : na
+plot(curAvgM, "Average return of this month (%)", display=display.data_window)
+plot(curAvgW, "Average return of this weekday (%)", display=display.data_window)

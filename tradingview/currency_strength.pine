@@ -1,0 +1,116 @@
+//@version=6
+indicator("Currency Strength Meter 28 Pairs [alblanz]", "CSM 28 [alblanz]", overlay=false, precision=2, max_labels_count=20)
+
+// ---------- inputs
+len    = input.int(20, "Lookback (bars)", minval=1, maxval=500)
+smooth = input.int(3, "Smoothing (EMA)", minval=1, maxval=50)
+prefix = input.string("OANDA", "Data source", options=["OANDA", "FX", "FX_IDC", "FOREXCOM", "PEPPERSTONE"])
+showL  = input.bool(true, "Show currency names at the end of the lines")
+showT  = input.bool(true, "Show ranking table")
+tPos   = input.string("top right", "Table position", options=["top left", "top right", "bottom left", "bottom right"])
+szIn   = input.string("small", "Text size", options=["tiny", "small", "normal", "large", "huge"])
+grpC   = "Colors"
+cUSD = input.color(#2962ff, "USD", group=grpC)
+cEUR = input.color(#26a69a, "EUR", group=grpC)
+cGBP = input.color(#ab47bc, "GBP", group=grpC)
+cJPY = input.color(#ef5350, "JPY", group=grpC)
+cCHF = input.color(#f48fb1, "CHF", group=grpC)
+cAUD = input.color(#ffb74d, "AUD", group=grpC)
+cNZD = input.color(#4dd0e1, "NZD", group=grpC)
+cCAD = input.color(#9ccc65, "CAD", group=grpC)
+
+sz  = szIn == "tiny" ? size.tiny : szIn == "normal" ? size.normal : szIn == "large" ? size.large : szIn == "huge" ? size.huge : size.small
+pos = tPos == "top left" ? position.top_left : tPos == "bottom left" ? position.bottom_left : tPos == "bottom right" ? position.bottom_right : position.top_right
+
+// ---------- percent change of each pair over the lookback
+chg(string s) =>
+    nz(request.security(prefix + ":" + s, timeframe.period, (close - close[len]) / close[len] * 100, ignore_invalid_symbol=true))
+
+eurusd = chg("EURUSD")
+gbpusd = chg("GBPUSD")
+audusd = chg("AUDUSD")
+nzdusd = chg("NZDUSD")
+usdjpy = chg("USDJPY")
+usdchf = chg("USDCHF")
+usdcad = chg("USDCAD")
+eurgbp = chg("EURGBP")
+eurjpy = chg("EURJPY")
+eurchf = chg("EURCHF")
+euraud = chg("EURAUD")
+eurnzd = chg("EURNZD")
+eurcad = chg("EURCAD")
+gbpjpy = chg("GBPJPY")
+gbpchf = chg("GBPCHF")
+gbpaud = chg("GBPAUD")
+gbpnzd = chg("GBPNZD")
+gbpcad = chg("GBPCAD")
+audjpy = chg("AUDJPY")
+audchf = chg("AUDCHF")
+audnzd = chg("AUDNZD")
+audcad = chg("AUDCAD")
+nzdjpy = chg("NZDJPY")
+nzdchf = chg("NZDCHF")
+nzdcad = chg("NZDCAD")
+cadjpy = chg("CADJPY")
+cadchf = chg("CADCHF")
+chfjpy = chg("CHFJPY")
+
+// ---------- strength of each currency: average move against the other seven
+sUSD = ta.ema((-eurusd - gbpusd - audusd - nzdusd + usdjpy + usdchf + usdcad) / 7, smooth)
+sEUR = ta.ema((eurusd + eurgbp + eurjpy + eurchf + euraud + eurnzd + eurcad) / 7, smooth)
+sGBP = ta.ema((gbpusd - eurgbp + gbpjpy + gbpchf + gbpaud + gbpnzd + gbpcad) / 7, smooth)
+sJPY = ta.ema((-usdjpy - eurjpy - gbpjpy - audjpy - nzdjpy - cadjpy - chfjpy) / 7, smooth)
+sCHF = ta.ema((-usdchf - eurchf - gbpchf - audchf - nzdchf - cadchf + chfjpy) / 7, smooth)
+sAUD = ta.ema((audusd - euraud - gbpaud + audjpy + audchf + audnzd + audcad) / 7, smooth)
+sNZD = ta.ema((nzdusd - eurnzd - gbpnzd - audnzd + nzdjpy + nzdchf + nzdcad) / 7, smooth)
+sCAD = ta.ema((-usdcad - eurcad - gbpcad - audcad - nzdcad + cadjpy + cadchf) / 7, smooth)
+
+plot(sUSD, "USD", cUSD, 2)
+plot(sEUR, "EUR", cEUR, 2)
+plot(sGBP, "GBP", cGBP, 2)
+plot(sJPY, "JPY", cJPY, 2)
+plot(sCHF, "CHF", cCHF, 2)
+plot(sAUD, "AUD", cAUD, 2)
+plot(sNZD, "NZD", cNZD, 2)
+plot(sCAD, "CAD", cCAD, 2)
+hline(0, "Zero", color.new(color.gray, 50), hline.style_dotted)
+
+// ---------- ranking
+names = array.from("USD", "EUR", "GBP", "JPY", "CHF", "AUD", "NZD", "CAD")
+cols  = array.from(cUSD, cEUR, cGBP, cJPY, cCHF, cAUD, cNZD, cCAD)
+vals  = array.from(sUSD, sEUR, sGBP, sJPY, sCHF, sAUD, sNZD, sCAD)
+rank = array.sort_indices(vals, order.descending)
+strongest = array.get(names, array.get(rank, 0))
+weakest   = array.get(names, array.get(rank, 7))
+
+pairs = array.from("EURUSD", "GBPUSD", "AUDUSD", "NZDUSD", "USDJPY", "USDCHF", "USDCAD", "EURGBP", "EURJPY", "EURCHF", "EURAUD", "EURNZD", "EURCAD", "GBPJPY", "GBPCHF", "GBPAUD", "GBPNZD", "GBPCAD", "AUDJPY", "AUDCHF", "AUDNZD", "AUDCAD", "NZDJPY", "NZDCHF", "NZDCAD", "CADJPY", "CADCHF", "CHFJPY")
+pairName(string a, string b) =>
+    array.includes(pairs, a + b) ? a + b : b + a
+
+var array<label> lbs = array.new<label>()
+if barstate.islast and showL
+    for l in lbs
+        label.delete(l)
+    array.clear(lbs)
+    for i = 0 to 7
+        array.push(lbs, label.new(bar_index, array.get(vals, i), array.get(names, i), color=color.new(color.black, 100), textcolor=array.get(cols, i), style=label.style_label_left, size=sz))
+
+var table tb = table.new(pos, 3, 10, bgcolor=color.new(color.black, 20), border_width=1, border_color=color.new(color.gray, 60))
+if barstate.islast and showT
+    table.cell(tb, 0, 0, "#", text_color=color.silver, text_size=sz)
+    table.cell(tb, 1, 0, "Currency", text_color=color.silver, text_size=sz)
+    table.cell(tb, 2, 0, "Strength %", text_color=color.silver, text_size=sz)
+    for r = 0 to 7
+        i = array.get(rank, r)
+        nm = array.get(names, i)
+        isSym = nm == syminfo.basecurrency or nm == syminfo.currency
+        table.cell(tb, 0, r + 1, str.tostring(r + 1), text_color=color.silver, text_size=sz)
+        table.cell(tb, 1, r + 1, isSym ? nm + " *" : nm, text_color=array.get(cols, i), text_size=sz)
+        table.cell(tb, 2, r + 1, str.tostring(array.get(vals, i), "0.00"), text_color=color.white, text_size=sz)
+    table.cell(tb, 0, 9, "Widest", text_color=color.silver, text_size=sz)
+    table.cell(tb, 1, 9, strongest + " over " + weakest, text_color=color.white, text_size=sz)
+    table.cell(tb, 2, 9, pairName(strongest, weakest), text_color=color.white, text_size=sz)
+
+// ---------- alerts
+alertcondition(strongest != strongest[1], "Strongest currency changed", "The strongest currency changed")
+alertcondition(weakest != weakest[1], "Weakest currency changed", "The weakest currency changed")

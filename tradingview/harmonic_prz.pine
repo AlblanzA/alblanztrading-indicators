@@ -1,0 +1,285 @@
+//@version=6
+// Harmonic Patterns PRZ [alblanz]
+// Detects completed XABCD patterns (Gartley, Bat, Butterfly, Crab) on confirmed pivots
+// and projects the Potential Reversal Zone of the pattern that is still forming.
+// Everything is evaluated on confirmed bars only: nothing is redrawn in the past.
+indicator("Harmonic Patterns PRZ [alblanz]", shorttitle = "Harmonic PRZ [alblanz]", overlay = true, max_lines_count = 500, max_labels_count = 250, max_boxes_count = 20)
+
+// ---------- Inputs ----------
+grpP = "Pivots"
+pLen = input.int(5, "Pivot length (bars each side)", minval = 2, maxval = 30, group = grpP)
+tol  = input.float(8.0, "Ratio tolerance %", minval = 0.0, maxval = 20.0, step = 0.5, group = grpP)
+
+grpT = "Patterns"
+useG     = input.bool(true, "Gartley", group = grpT)
+useB     = input.bool(true, "Bat", group = grpT)
+useF     = input.bool(true, "Butterfly", group = grpT)
+useC     = input.bool(true, "Crab", group = grpT)
+showDone = input.bool(true, "Show completed patterns", group = grpT)
+showPot  = input.bool(true, "Show PRZ of forming pattern", group = grpT)
+maxDone  = input.int(8, "Completed patterns kept", minval = 1, maxval = 40, group = grpT)
+
+grpS = "Style"
+bullCol = input.color(#26a69a, "Bullish", group = grpS)
+bearCol = input.color(#ef5350, "Bearish", group = grpS)
+przExt  = input.int(50, "PRZ box length (bars to the right)", minval = 5, maxval = 200, group = grpS)
+showZig = input.bool(false, "Show pivot zigzag", group = grpS)
+txtSize = input.string("small", "Text size", options = ["tiny", "small", "normal", "large"], group = grpS)
+showTab = input.bool(true, "Show summary table", group = grpS)
+tabPos  = input.string("top right", "Table position", options = ["top right", "top left", "bottom right", "bottom left"], group = grpS)
+
+sz = txtSize == "tiny" ? size.tiny : txtSize == "small" ? size.small : txtSize == "normal" ? size.normal : size.large
+tf = tol / 100.0
+
+// ---------- Pattern ratios: AB/XA, BC/AB, CD/BC, AD/XA ----------
+var string[] pName = array.from("Gartley", "Bat", "Butterfly", "Crab")
+var float[] abLo = array.from(0.618, 0.382, 0.786, 0.382)
+var float[] abHi = array.from(0.618, 0.500, 0.786, 0.618)
+var float[] bcLo = array.from(0.382, 0.382, 0.382, 0.382)
+var float[] bcHi = array.from(0.886, 0.886, 0.886, 0.886)
+var float[] cdLo = array.from(1.130, 1.618, 1.618, 2.240)
+var float[] cdHi = array.from(1.618, 2.618, 2.240, 3.618)
+var float[] adLo = array.from(0.786, 0.886, 1.270, 1.618)
+var float[] adHi = array.from(0.786, 0.886, 1.618, 1.618)
+
+fitsR(float v, float lo, float hi, float t) =>
+    v >= lo * (1 - t) and v <= hi * (1 + t)
+
+patOn(int i) =>
+    i == 0 ? useG : i == 1 ? useB : i == 2 ? useF : useC
+
+// ---------- State ----------
+var float[] pvP = array.new_float()
+var int[]   pvI = array.new_int()
+var int[]   pvT = array.new_int()      // 1 = swing high, -1 = swing low
+var int     pivSeq = 0
+var int     lastDoneC = -1
+var string  lastDoneName = ""
+var line[]  doneL = array.new_line()
+var label[] doneB = array.new_label()
+var line[]  zigL = array.new_line()
+var box[]    potB = array.new_box()
+var float[]  potTop = array.new_float()
+var float[]  potBot = array.new_float()
+var int[]    potDir = array.new_int()
+var int[]    potState = array.new_int()   // 0 waiting, 1 price inside, 2 invalid
+var string[] potName = array.new_string()
+var int     totBull = 0
+var int     totBear = 0
+var string  lastTxt = "none yet"
+
+bool newBull = false
+bool newBear = false
+bool enterBull = false
+bool enterBear = false
+
+ph = ta.pivothigh(high, pLen, pLen)
+pl = ta.pivotlow(low, pLen, pLen)
+int pIdx = bar_index - pLen
+
+if barstate.isconfirmed
+    // queue of pivots confirmed on this bar, ordered to alternate with the last stored pivot
+    float[] qP = array.new_float()
+    int[]   qT = array.new_int()
+    int lastT = pvT.size() > 0 ? pvT.last() : 0
+    if not na(ph) and not na(pl)
+        if lastT == 1
+            qP.push(pl)
+            qT.push(-1)
+            qP.push(ph)
+            qT.push(1)
+        else
+            qP.push(ph)
+            qT.push(1)
+            qP.push(pl)
+            qT.push(-1)
+    else if not na(ph)
+        qP.push(ph)
+        qT.push(1)
+    else if not na(pl)
+        qP.push(pl)
+        qT.push(-1)
+
+    if qP.size() > 0
+        for k = 0 to qP.size() - 1
+            float p = qP.get(k)
+            int t = qT.get(k)
+            int n = pvP.size()
+            bool changed = false
+            if n > 0 and pvT.last() == t
+                float lastP = pvP.last()
+                if (t == 1 and p > lastP) or (t == -1 and p < lastP)
+                    pvP.set(n - 1, p)
+                    pvI.set(n - 1, pIdx)
+                    changed := true
+                    if showZig and zigL.size() > 0
+                        zigL.last().set_xy2(pIdx, p)
+            else
+                if showZig and n > 0
+                    zigL.push(line.new(pvI.last(), pvP.last(), pIdx, p, color = color.new(color.gray, 30), width = 1))
+                    if zigL.size() > 80
+                        line.delete(zigL.shift())
+                pvP.push(p)
+                pvI.push(pIdx)
+                pvT.push(t)
+                pivSeq += 1
+                changed := true
+                if pvP.size() > 12
+                    pvP.shift()
+                    pvI.shift()
+                    pvT.shift()
+
+            if changed
+                n := pvP.size()
+
+                // ---- completed pattern: last five pivots are X A B C D ----
+                if showDone and n >= 5
+                    float X = pvP.get(n - 5)
+                    float A = pvP.get(n - 4)
+                    float B = pvP.get(n - 3)
+                    float C = pvP.get(n - 2)
+                    float D = pvP.get(n - 1)
+                    float xa = math.abs(A - X)
+                    float ab = math.abs(B - A)
+                    float bc = math.abs(C - B)
+                    float cd = math.abs(D - C)
+                    if xa > 0 and ab > 0 and bc > 0
+                        float rAB = ab / xa
+                        float rBC = bc / ab
+                        float rCD = cd / bc
+                        float rAD = math.abs(A - D) / xa
+                        int dir = pvT.get(n - 1) == -1 ? 1 : -1
+                        string found = ""
+                        for j = 0 to 3
+                            if found == "" and patOn(j) and fitsR(rAB, abLo.get(j), abHi.get(j), tf) and fitsR(rBC, bcLo.get(j), bcHi.get(j), tf) and fitsR(rCD, cdLo.get(j), cdHi.get(j), tf) and fitsR(rAD, adLo.get(j), adHi.get(j), tf)
+                                found := pName.get(j)
+                        int cSeq = pivSeq - 1
+                        if found != "" and not (cSeq == lastDoneC and found == lastDoneName)
+                            lastDoneC := cSeq
+                            lastDoneName := found
+                            color col = dir == 1 ? bullCol : bearCol
+                            color faint = color.new(col, 60)
+                            int xI = pvI.get(n - 5)
+                            int aI = pvI.get(n - 4)
+                            int bI = pvI.get(n - 3)
+                            int cI = pvI.get(n - 2)
+                            int dI = pvI.get(n - 1)
+                            doneL.push(line.new(xI, X, aI, A, color = col, width = 2))
+                            doneL.push(line.new(aI, A, bI, B, color = col, width = 2))
+                            doneL.push(line.new(bI, B, cI, C, color = col, width = 2))
+                            doneL.push(line.new(cI, C, dI, D, color = col, width = 2))
+                            doneL.push(line.new(xI, X, bI, B, color = faint, style = line.style_dotted))
+                            doneL.push(line.new(bI, B, dI, D, color = faint, style = line.style_dotted))
+                            // X and D sit on the same side, A and C on the other
+                            string stXD = dir == 1 ? label.style_label_up : label.style_label_down
+                            string stAC = dir == 1 ? label.style_label_down : label.style_label_up
+                            color clear = color.new(color.white, 100)
+                            doneB.push(label.new(xI, X, "X", style = stXD, color = clear, textcolor = col, size = sz))
+                            doneB.push(label.new(aI, A, "A", style = stAC, color = clear, textcolor = col, size = sz))
+                            doneB.push(label.new(bI, B, "B " + str.tostring(rAB, "#.###"), style = stXD, color = clear, textcolor = col, size = sz))
+                            doneB.push(label.new(cI, C, "C " + str.tostring(rBC, "#.###"), style = stAC, color = clear, textcolor = col, size = sz))
+                            string dTxt = "D " + found + (dir == 1 ? " bullish" : " bearish") + "\nAD " + str.tostring(rAD, "#.###") + "  CD " + str.tostring(rCD, "#.###")
+                            doneB.push(label.new(dI, D, dTxt, style = stXD, color = clear, textcolor = col, size = sz))
+                            if dir == 1
+                                newBull := true
+                                totBull += 1
+                            else
+                                newBear := true
+                                totBear += 1
+                            lastTxt := found + (dir == 1 ? " bullish" : " bearish")
+                            if doneB.size() > maxDone * 5
+                                for z = 0 to 4
+                                    label.delete(doneB.shift())
+                                for z = 0 to 5
+                                    line.delete(doneL.shift())
+
+                // ---- forming pattern: last four pivots are X A B C, project the D zone ----
+                for b in potB
+                    b.delete()
+                potB.clear()
+                potTop.clear()
+                potBot.clear()
+                potDir.clear()
+                potState.clear()
+                potName.clear()
+                if showPot and n >= 4
+                    float X = pvP.get(n - 4)
+                    float A = pvP.get(n - 3)
+                    float B = pvP.get(n - 2)
+                    float C = pvP.get(n - 1)
+                    float xa = math.abs(A - X)
+                    float ab = math.abs(B - A)
+                    float bc = math.abs(C - B)
+                    if xa > 0 and ab > 0 and bc > 0
+                        float rAB = ab / xa
+                        float rBC = bc / ab
+                        int dir = pvT.get(n - 1) == 1 ? 1 : -1      // C is a high -> D will be a low -> bullish
+                        float s = dir == 1 ? -1.0 : 1.0
+                        color col = dir == 1 ? bullCol : bearCol
+                        for j = 0 to 3
+                            if patOn(j) and fitsR(rAB, abLo.get(j), abHi.get(j), tf) and fitsR(rBC, bcLo.get(j), bcHi.get(j), tf)
+                                float ad1 = A + s * xa * adLo.get(j) * (1 - tf)
+                                float ad2 = A + s * xa * adHi.get(j) * (1 + tf)
+                                float cd1 = C + s * bc * cdLo.get(j) * (1 - tf)
+                                float cd2 = C + s * bc * cdHi.get(j) * (1 + tf)
+                                float zTop = math.min(math.max(ad1, ad2), math.max(cd1, cd2))
+                                float zBot = math.max(math.min(ad1, ad2), math.min(cd1, cd2))
+                                if zTop > zBot
+                                    int slot = potB.size()
+                                    string va = slot == 0 ? text.align_top : slot == 1 ? text.align_bottom : text.align_center
+                                    string nm = pName.get(j) + (dir == 1 ? " bullish" : " bearish")
+                                    string tx = nm + " PRZ " + str.tostring(zBot, format.mintick) + " - " + str.tostring(zTop, format.mintick)
+                                    potB.push(box.new(pvI.get(n - 2), zTop, bar_index + przExt, zBot, border_color = col, bgcolor = color.new(col, 88), text = tx, text_color = col, text_size = sz, text_halign = text.align_left, text_valign = va))
+                                    potTop.push(zTop)
+                                    potBot.push(zBot)
+                                    potDir.push(dir)
+                                    potState.push(0)
+                                    potName.push(nm)
+
+    // ---- track price against the projected zones ----
+    if potB.size() > 0
+        for m = 0 to potB.size() - 1
+            int st = potState.get(m)
+            if st < 2
+                int d = potDir.get(m)
+                float zt = potTop.get(m)
+                float zb = potBot.get(m)
+                box bx = potB.get(m)
+                bool beyond = d == 1 ? close < zb : close > zt
+                if beyond
+                    potState.set(m, 2)
+                    bx.set_bgcolor(color.new(color.gray, 92))
+                    bx.set_border_color(color.gray)
+                    bx.set_text_color(color.gray)
+                    bx.set_text(potName.get(m) + " PRZ invalid (closed beyond zone)")
+                else if st == 0 and (d == 1 ? low <= zt : high >= zb)
+                    potState.set(m, 1)
+                    color c2 = d == 1 ? bullCol : bearCol
+                    bx.set_bgcolor(color.new(c2, 72))
+                    if d == 1
+                        enterBull := true
+                    else
+                        enterBear := true
+
+// ---- summary table ----
+tPos = tabPos == "top right" ? position.top_right : tabPos == "top left" ? position.top_left : tabPos == "bottom right" ? position.bottom_right : position.bottom_left
+var table tb = table.new(tPos, 2, 4, bgcolor = color.new(color.black, 30), border_width = 1, border_color = color.new(color.gray, 70))
+if showTab and barstate.islast
+    int act = 0
+    if potB.size() > 0
+        for m = 0 to potB.size() - 1
+            if potState.get(m) < 2
+                act += 1
+    table.cell(tb, 0, 0, "Harmonic PRZ", text_color = color.white, text_size = sz)
+    table.cell(tb, 1, 0, str.tostring(totBull + totBear) + " patterns", text_color = color.white, text_size = sz)
+    table.cell(tb, 0, 1, "Bullish / bearish", text_color = color.silver, text_size = sz)
+    table.cell(tb, 1, 1, str.tostring(totBull) + " / " + str.tostring(totBear), text_color = color.silver, text_size = sz)
+    table.cell(tb, 0, 2, "Last completed", text_color = color.silver, text_size = sz)
+    table.cell(tb, 1, 2, lastTxt, text_color = color.silver, text_size = sz)
+    table.cell(tb, 0, 3, "Active PRZ zones", text_color = color.silver, text_size = sz)
+    table.cell(tb, 1, 3, str.tostring(act), text_color = act > 0 ? color.yellow : color.silver, text_size = sz)
+
+alertcondition(newBull, "Bullish pattern completed", "Harmonic PRZ [alblanz]: bullish pattern completed on {{ticker}} {{interval}}")
+alertcondition(newBear, "Bearish pattern completed", "Harmonic PRZ [alblanz]: bearish pattern completed on {{ticker}} {{interval}}")
+alertcondition(enterBull, "Price entered bullish PRZ", "Harmonic PRZ [alblanz]: price entered a bullish PRZ on {{ticker}} {{interval}}")
+alertcondition(enterBear, "Price entered bearish PRZ", "Harmonic PRZ [alblanz]: price entered a bearish PRZ on {{ticker}} {{interval}}")
