@@ -3,7 +3,7 @@
 // Detects completed XABCD patterns (Gartley, Bat, Butterfly, Crab) on confirmed pivots
 // and projects the Potential Reversal Zone of the pattern that is still forming.
 // Everything is evaluated on confirmed bars only: nothing is redrawn in the past.
-indicator("Harmonic Patterns PRZ [alblanz]", shorttitle = "Harmonic PRZ [alblanz]", overlay = true, max_lines_count = 500, max_labels_count = 250, max_boxes_count = 20)
+indicator("Harmonic Patterns PRZ [alblanz]", shorttitle = "Harmonic PRZ [alblanz]", overlay = true, max_lines_count = 500, max_labels_count = 250, max_boxes_count = 20, max_bars_back = 2000)
 
 // ---------- Inputs ----------
 grpP = "Pivots"

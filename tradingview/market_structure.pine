@@ -1,5 +1,5 @@
 //@version=6
-indicator("Market Structure BOS and CHoCH [alblanz]", "Structure [alblanz]", overlay=true, max_lines_count=500, max_labels_count=500)
+indicator("Market Structure BOS and CHoCH [alblanz]", "Structure [alblanz]", overlay=true, max_lines_count=500, max_labels_count=500, max_bars_back = 2000)
 
 // ---------- inputs
 len    = input.int(5, "Swing length (bars on each side)", minval=2, maxval=50)
