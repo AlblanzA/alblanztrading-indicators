@@ -1,0 +1,95 @@
+//@version=6
+// (c) alblanz
+indicator("Squeeze Momentum with Alerts [alblanz]", "Squeeze [alblanz]", overlay=false, max_lines_count=500, max_labels_count=500, max_boxes_count=300)
+
+grpQ  = "Squeeze"
+len   = input.int(20, "Period", minval=5, group=grpQ)
+bbM   = input.float(2.0, "Bollinger deviations", minval=0.5, step=0.1, group=grpQ)
+k1    = input.float(2.0, "Keltner multiplier, light compression", minval=0.5, step=0.1, group=grpQ)
+k2    = input.float(1.5, "Keltner multiplier, squeeze", minval=0.5, step=0.1, group=grpQ)
+k3    = input.float(1.0, "Keltner multiplier, strong squeeze", minval=0.5, step=0.1, group=grpQ)
+minB  = input.int(5, "Minimum bars of squeeze for a release signal", minval=1, group=grpQ)
+marks = input.bool(true, "Mark the releases on the price chart", group=grpQ)
+
+grpS  = "Style"
+szIn  = input.string("small", "Text size", options=["tiny", "small", "normal", "large", "huge"], group=grpS)
+showT = input.bool(true, "Show table", group=grpS)
+tPos  = input.string("top right", "Table position", options=["top left", "top right", "bottom left", "bottom right"], group=grpS)
+cUp   = input.color(#26a69a, "Bullish", group=grpS)
+cDn   = input.color(#ef5350, "Bearish", group=grpS)
+sz  = szIn == "tiny" ? size.tiny : szIn == "normal" ? size.normal : szIn == "large" ? size.large : szIn == "huge" ? size.huge : size.small
+pos = tPos == "top left" ? position.top_left : tPos == "bottom left" ? position.bottom_left : tPos == "bottom right" ? position.bottom_right : position.top_right
+
+
+// ---------- statistics: after a signal, did price move 1 ATR in its direction before 1 ATR against it?
+type Test
+    float up
+    float dn
+    int   dir
+    int   born
+
+var array<Test> tests = array.new<Test>()
+var array<int>  stat  = array.from(0, 0)
+
+runTests() =>
+    n = array.size(tests)
+    if n > 0
+        for i = n - 1 to 0
+            t = array.get(tests, i)
+            u = high >= t.up
+            d = low <= t.dn
+            if u or d
+                array.set(stat, 1, array.get(stat, 1) + 1)
+                if (t.dir > 0 and u and not d) or (t.dir < 0 and d and not u)
+                    array.set(stat, 0, array.get(stat, 0) + 1)
+                array.remove(tests, i)
+            else if bar_index - t.born > 50
+                array.remove(tests, i)
+    n
+
+addTest(int dir, float dist) =>
+    array.push(tests, Test.new(close + dist, close - dist, dir, bar_index))
+
+pct(int a, int b) => b > 0 ? str.tostring(math.round(100.0 * a / b)) + "%" : "-"
+
+atr = ta.atr(14)
+dev = bbM * ta.stdev(close, len)
+rng = ta.sma(ta.tr(true), len)
+lv  = dev < k3 * rng ? 3 : dev < k2 * rng ? 2 : dev < k1 * rng ? 1 : 0
+mid = (ta.highest(high, len) + ta.lowest(low, len)) / 2
+mom = ta.linreg(close - (mid + ta.sma(close, len)) / 2, len, 0)
+
+var int run = 0
+prev = run
+run := lv >= 2 ? run + 1 : 0
+rel  = barstate.isconfirmed and run == 0 and prev[0] >= minB
+relU = rel and mom >= 0
+relD = rel and mom < 0
+var int nR = 0
+if barstate.isconfirmed
+    runTests()
+if rel
+    nR += 1
+    addTest(relU ? 1 : -1, atr)
+
+plot(mom, "Momentum", style=plot.style_columns, color=mom >= 0 ? (mom >= mom[1] ? cUp : color.new(cUp, 55)) : (mom <= mom[1] ? cDn : color.new(cDn, 55)))
+plot(0, "Squeeze level", style=plot.style_circles, linewidth=2, color=lv == 3 ? #c81e3c : lv == 2 ? #f07828 : lv == 1 ? #f5be3c : #9aa0aa)
+plotshape(marks and relU, "Release up", shape.triangleup, location.belowbar, cUp, size=size.tiny, force_overlay=true)
+plotshape(marks and relD, "Release down", shape.triangledown, location.abovebar, cDn, size=size.tiny, force_overlay=true)
+
+var table tb = table.new(pos, 2, 8, bgcolor=color.new(#131722, 10), border_width=1, border_color=color.new(color.gray, 70))
+cell(int c, int r, string s, color k) => table.cell(tb, c, r, s, text_color=k, text_size=sz, text_halign=text.align_left)
+
+if barstate.islast and showT
+    cell(0, 0, "State", color.silver)
+    cell(1, 0, lv == 3 ? "strong squeeze" : lv == 2 ? "squeeze" : lv == 1 ? "light compression" : "no squeeze", lv >= 2 ? #f07828 : color.white)
+    cell(0, 1, "Bars in squeeze", color.silver)
+    cell(1, 1, str.tostring(run), color.white)
+    cell(0, 2, "Releases", color.silver)
+    cell(1, 2, str.tostring(nR), color.white)
+    cell(0, 3, "Moved 1 ATR first", color.silver)
+    cell(1, 3, pct(array.get(stat, 0), array.get(stat, 1)), color.white)
+
+alertcondition(barstate.isconfirmed and run == 1, "Squeeze started", "Bollinger Bands moved inside the Keltner Channel")
+alertcondition(relU, "Release up", "Squeeze released with positive momentum")
+alertcondition(relD, "Release down", "Squeeze released with negative momentum")

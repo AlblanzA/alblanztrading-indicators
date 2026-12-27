@@ -1,0 +1,162 @@
+//@version=6
+// (c) alblanz
+indicator("SMT Divergence Two Markets [alblanz]", "SMT [alblanz]", overlay=true, max_lines_count=500, max_labels_count=500, max_boxes_count=300, max_bars_back=500)
+
+grpM  = "Second market"
+auto  = input.bool(true, "Choose the second market automatically", group=grpM)
+manS  = input.symbol("OANDA:GBPUSD", "Second market (manual)", group=grpM)
+rel   = input.string("Automatic", "Relationship", options=["Automatic", "Moves together", "Moves opposite"], group=grpM)
+showL = input.bool(true, "Draw the second market scaled on the chart", group=grpM)
+grpD  = "Divergence"
+len   = input.int(5, "Swing strength (bars on each side)", minval=2, maxval=30, group=grpD)
+gapM  = input.int(120, "Maximum bars between the two swings", minval=10, maxval=400, group=grpD)
+tol   = input.int(3, "Bars of tolerance on the second market", minval=0, maxval=5, group=grpD)
+
+grpS  = "Style"
+szIn  = input.string("small", "Text size", options=["tiny", "small", "normal", "large", "huge"], group=grpS)
+showT = input.bool(true, "Show table", group=grpS)
+tPos  = input.string("top right", "Table position", options=["top left", "top right", "bottom left", "bottom right"], group=grpS)
+cUp   = input.color(#26a69a, "Bullish", group=grpS)
+cDn   = input.color(#ef5350, "Bearish", group=grpS)
+sz  = szIn == "tiny" ? size.tiny : szIn == "normal" ? size.normal : szIn == "large" ? size.large : szIn == "huge" ? size.huge : size.small
+pos = tPos == "top left" ? position.top_left : tPos == "bottom left" ? position.bottom_left : tPos == "bottom right" ? position.bottom_right : position.top_right
+
+tick = syminfo.ticker
+has(string s) => str.contains(tick, s)
+peer = has("EURUSD") ? "OANDA:GBPUSD" : has("GBPUSD") ? "OANDA:EURUSD" : has("AUDUSD") ? "OANDA:NZDUSD" : has("NZDUSD") ? "OANDA:AUDUSD" : has("USDCHF") ? "OANDA:EURUSD" : has("GBPJPY") ? "OANDA:EURJPY" : has("EURJPY") ? "OANDA:GBPJPY" : has("USDJPY") ? "OANDA:EURJPY" : has("XAU") or has("GOLD") ? "OANDA:XAGUSD" : has("XAG") or has("SILVER") ? "OANDA:XAUUSD" : has("NQ") ? "CME_MINI:ES1!" : has("ES1") ? "CME_MINI:NQ1!" : has("NAS100") or has("US100") or has("NDX") ? "OANDA:SPX500USD" : has("SPX") or has("US500") ? "OANDA:NAS100USD" : has("QQQ") ? "AMEX:SPY" : has("SPY") ? "NASDAQ:QQQ" : has("DE30") or has("GER40") or has("DAX") ? "OANDA:EU50EUR" : has("BTC") ? "BINANCE:ETHUSDT" : has("ETH") ? "BINANCE:BTCUSDT" : "OANDA:EURUSD"
+sym  = auto ? peer : manS
+[h2r, l2r, c2r] = request.security(sym, timeframe.period, [high, low, close], ignore_invalid_symbol=true)
+rx  = ta.change(math.log(close))
+ry  = ta.change(math.log(c2r))
+okR = not na(rx) and not na(ry)
+// rolling correlation built on moving sums: same result as ta.correlation, far less work per bar
+fcor(int n) =>
+    x  = okR ? rx * 1000 : 0.0
+    y  = okR ? ry * 1000 : 0.0
+    mx = ta.sma(x, n)
+    my = ta.sma(y, n)
+    vx = ta.sma(x * x, n) - mx * mx
+    vy = ta.sma(y * y, n) - my * my
+    vx > 0 and vy > 0 ? (ta.sma(x * y, n) - mx * my) / math.sqrt(vx * vy) : na
+cor  = fcor(500)
+corS = fcor(100)
+cUse = na(cor) ? corS : cor
+inv  = rel == "Moves opposite" or (rel == "Automatic" and nz(cUse, 1) < 0)
+h2 = inv ? -l2r : h2r
+l2 = inv ? -h2r : l2r
+c2 = inv ? -c2r : c2r
+
+// ---------- statistics: after a signal, did price move 1 ATR in its direction before 1 ATR against it?
+type Test
+    float up
+    float dn
+    int   dir
+    int   born
+
+var array<Test> tests = array.new<Test>()
+var array<int>  stat  = array.from(0, 0)
+
+runTests() =>
+    n = array.size(tests)
+    if n > 0
+        for i = n - 1 to 0
+            t = array.get(tests, i)
+            u = high >= t.up
+            d = low <= t.dn
+            if u or d
+                array.set(stat, 1, array.get(stat, 1) + 1)
+                if (t.dir > 0 and u and not d) or (t.dir < 0 and d and not u)
+                    array.set(stat, 0, array.get(stat, 0) + 1)
+                array.remove(tests, i)
+            else if bar_index - t.born > 50
+                array.remove(tests, i)
+    n
+
+addTest(int dir, float dist) =>
+    array.push(tests, Test.new(close + dist, close - dist, dir, bar_index))
+
+pct(int a, int b) => b > 0 ? str.tostring(math.round(100.0 * a / b)) + "%" : "-"
+
+atr = ta.atr(14)
+w   = math.min(tol, len)
+ph  = ta.pivothigh(high, len, len)
+pl  = ta.pivotlow(low, len, len)
+// extreme of the second market in the window around the swing (all bars already closed)
+hw  = ta.highest(h2, 2 * w + 1)[len - w]
+lw  = ta.lowest(l2, 2 * w + 1)[len - w]
+
+var float pH = na
+var float pHw = na
+var int   pHb = na
+var float pL = na
+var float pLw = na
+var int   pLb = na
+bear = false
+bull = false
+var int nS = 0
+var int lastB = na
+var int lastD = 0
+
+if barstate.isconfirmed
+    runTests()
+if not na(ph) and barstate.isconfirmed
+    if not na(pH) and bar_index - len - pHb <= gapM and (ph - pH) * (hw - pHw) < 0
+        bear := true
+        line.new(pHb, pH, bar_index - len, ph, color=cDn, width=2)
+        label.new(bar_index - len, ph, "SMT", color=color.new(cDn, 100), textcolor=cDn, style=label.style_label_down, size=sz)
+    pH := ph
+    pHw := hw
+    pHb := bar_index - len
+if not na(pl) and barstate.isconfirmed
+    if not na(pL) and bar_index - len - pLb <= gapM and (pl - pL) * (lw - pLw) < 0
+        bull := true
+        line.new(pLb, pL, bar_index - len, pl, color=cUp, width=2)
+        label.new(bar_index - len, pl, "SMT", color=color.new(cUp, 100), textcolor=cUp, style=label.style_label_up, size=sz)
+    pL := pl
+    pLw := lw
+    pLb := bar_index - len
+if bull or bear
+    nS += 1
+    lastB := bar_index
+    lastD := bull ? 1 : -1
+    addTest(bull ? 1 : -1, atr)
+
+// ---------- second market scaled on the last bars, drawn once on the last bar
+var polyline pol = na
+if barstate.islast and showL
+    pts = array.new<chart.point>()
+    k = math.min(200, bar_index)
+    a = -1e10
+    b = 1e10
+    x = -1e10
+    y = 1e10
+    for i = 0 to k - 1
+        a := math.max(a, high[i])
+        b := math.min(b, low[i])
+        x := math.max(x, nz(c2[i], x))
+        y := math.min(y, nz(c2[i], y))
+    if x > y
+        for i = 0 to k - 1
+            if not na(c2[i])
+                array.push(pts, chart.point.from_index(bar_index - i, b + (c2[i] - y) / (x - y) * (a - b)))
+        polyline.delete(pol)
+        pol := polyline.new(pts, line_color=color.new(#5b78dc, 20), line_width=1)
+
+var table tb = table.new(pos, 2, 8, bgcolor=color.new(#131722, 10), border_width=1, border_color=color.new(color.gray, 70))
+cell(int c, int r, string s, color k) => table.cell(tb, c, r, s, text_color=k, text_size=sz, text_halign=text.align_left)
+
+if barstate.islast and showT
+    cell(0, 0, "Second market", color.silver)
+    cell(1, 0, sym + (inv ? " (inverse)" : ""), #8fa3f0)
+    cell(0, 1, "Correlation", color.silver)
+    cell(1, 1, na(cUse) ? "no data" : str.tostring(cUse, "0.00"), color.white)
+    cell(0, 2, "Last SMT", color.silver)
+    cell(1, 2, na(lastB) ? "-" : (lastD > 0 ? "bullish, " : "bearish, ") + str.tostring(bar_index - lastB) + " bars ago", lastD > 0 ? cUp : cDn)
+    cell(0, 3, "Divergences", color.silver)
+    cell(1, 3, str.tostring(nS), color.white)
+    cell(0, 4, "Moved 1 ATR first", color.silver)
+    cell(1, 4, pct(array.get(stat, 0), array.get(stat, 1)), color.white)
+
+alertcondition(bull, "Bullish SMT", "Bullish SMT divergence confirmed")
+alertcondition(bear, "Bearish SMT", "Bearish SMT divergence confirmed")
+plot(bull ? 1 : bear ? -1 : 0, "SMT signal", display=display.data_window)

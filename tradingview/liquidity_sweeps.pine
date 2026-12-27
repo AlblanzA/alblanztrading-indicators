@@ -1,0 +1,191 @@
+//@version=6
+// (c) alblanz
+indicator("Liquidity Sweeps and Equal Highs Lows [alblanz]", "Liquidity Sweeps [alblanz]", overlay=true, max_lines_count=500, max_labels_count=500, max_boxes_count=300)
+
+grpL  = "Levels"
+len   = input.int(10, "Swing strength (bars on each side)", minval=2, maxval=50, group=grpL)
+eqA   = input.float(0.15, "Equal highs / lows distance (x ATR 14)", minval=0, step=0.05, group=grpL)
+maxL  = input.int(20, "Untouched levels kept per side", minval=2, maxval=100, group=grpL)
+useD  = input.bool(true, "Previous day high and low", group=grpL)
+keepS = input.int(30, "Sweeps kept on the chart", minval=1, maxval=100, group=grpL)
+
+grpS  = "Style"
+szIn  = input.string("small", "Text size", options=["tiny", "small", "normal", "large", "huge"], group=grpS)
+showT = input.bool(true, "Show table", group=grpS)
+tPos  = input.string("top right", "Table position", options=["top left", "top right", "bottom left", "bottom right"], group=grpS)
+cUp   = input.color(#26a69a, "Bullish", group=grpS)
+cDn   = input.color(#ef5350, "Bearish", group=grpS)
+sz  = szIn == "tiny" ? size.tiny : szIn == "normal" ? size.normal : szIn == "large" ? size.large : szIn == "huge" ? size.huge : size.small
+pos = tPos == "top left" ? position.top_left : tPos == "bottom left" ? position.bottom_left : tPos == "bottom right" ? position.bottom_right : position.top_right
+
+
+// ---------- statistics: after a signal, did price move 1 ATR in its direction before 1 ATR against it?
+type Test
+    float up
+    float dn
+    int   dir
+    int   born
+
+var array<Test> tests = array.new<Test>()
+var array<int>  stat  = array.from(0, 0)
+
+runTests() =>
+    n = array.size(tests)
+    if n > 0
+        for i = n - 1 to 0
+            t = array.get(tests, i)
+            u = high >= t.up
+            d = low <= t.dn
+            if u or d
+                array.set(stat, 1, array.get(stat, 1) + 1)
+                if (t.dir > 0 and u and not d) or (t.dir < 0 and d and not u)
+                    array.set(stat, 0, array.get(stat, 0) + 1)
+                array.remove(tests, i)
+            else if bar_index - t.born > 50
+                array.remove(tests, i)
+    n
+
+addTest(int dir, float dist) =>
+    array.push(tests, Test.new(close + dist, close - dist, dir, bar_index))
+
+pct(int a, int b) => b > 0 ? str.tostring(math.round(100.0 * a / b)) + "%" : "-"
+
+type Lev
+    float p
+    bool  hi
+    int   n
+    line  ln
+    label lb
+
+var array<Lev> levs = array.new<Lev>()
+var array<line>  oldL = array.new<line>()
+var array<label> oldT = array.new<label>()
+atr = ta.atr(14)
+ph  = ta.pivothigh(high, len, len)
+pl  = ta.pivotlow(low, len, len)
+
+hiN = ta.highest(high, len)
+loN = ta.lowest(low, len)
+
+kill(Lev v) =>
+    line.delete(v.ln)
+    label.delete(v.lb)
+
+addLev(float p, bool hi, int x, string tag) =>
+    c = hi ? cDn : cUp
+    merged = false
+    if array.size(levs) > 0
+        for v in levs
+            if v.hi == hi and math.abs(v.p - p) <= eqA * atr and not merged
+                v.n += 1
+                v.p := hi ? math.max(v.p, p) : math.min(v.p, p)
+                line.set_y1(v.ln, v.p)
+                line.set_y2(v.ln, v.p)
+                line.set_width(v.ln, 2)
+                label.set_y(v.lb, v.p)
+                label.set_text(v.lb, (hi ? "Equal highs x" : "Equal lows x") + str.tostring(v.n))
+                merged := true
+    if not merged
+        l = line.new(x, p, bar_index, p, color=color.new(c, 20))
+        t = label.new(bar_index + 1, p, tag, color=color.new(c, 100), textcolor=c, style=label.style_label_lower_right, size=sz)
+        array.push(levs, Lev.new(p, hi, 1, l, t))
+        cnt = 0
+        first = -1
+        for i = 0 to array.size(levs) - 1
+            if array.get(levs, i).hi == hi
+                cnt += 1
+                if first < 0
+                    first := i
+        if cnt > maxL
+            kill(array.remove(levs, first))
+    merged
+
+swH = false
+swL = false
+brH = false
+brL = false
+if barstate.isconfirmed
+    runTests()
+    n = array.size(levs)
+    if n > 0
+        for i = n - 1 to 0
+            v = array.get(levs, i)
+            if v.hi ? high > v.p : low < v.p
+                sweep = v.hi ? close < v.p : close > v.p
+                if sweep
+                    if v.hi
+                        swH := true
+                    else
+                        swL := true
+                    line.set_x2(v.ln, bar_index)
+                    line.set_style(v.ln, line.style_dotted)
+                    label.delete(v.lb)
+                    array.push(oldL, v.ln)
+                    if array.size(oldL) > keepS
+                        line.delete(array.shift(oldL))
+                else
+                    if v.hi
+                        brH := true
+                    else
+                        brL := true
+                    kill(v)
+                array.remove(levs, i)
+            else
+                line.set_x2(v.ln, bar_index)
+                label.set_x(v.lb, bar_index + 1)
+    if not na(ph)
+        if hiN <= ph
+            addLev(ph, true, bar_index - len, "Buy stops")
+    if not na(pl)
+        if loN >= pl
+            addLev(pl, false, bar_index - len, "Sell stops")
+
+[dh, dl] = request.security(syminfo.tickerid, "1D", [high[1], low[1]], lookahead=barmerge.lookahead_on)
+newD = timeframe.change("1D")
+if useD and newD and timeframe.isintraday and barstate.isconfirmed
+    if high < dh
+        addLev(dh, true, bar_index, "Previous day high")
+    if low > dl
+        addLev(dl, false, bar_index, "Previous day low")
+
+var int nSw = 0
+var int lastB = na
+var int lastD = 0
+if swH or swL
+    nSw += 1
+    lastB := bar_index
+    lastD := swH and swL ? 0 : swH ? -1 : 1
+    if swH != swL
+        addTest(swH ? -1 : 1, atr)
+    array.push(oldT, label.new(bar_index, swH ? high : low, "Sweep", color=color.new(color.gray, 100), textcolor=swH ? cDn : cUp, style=swH ? label.style_label_down : label.style_label_up, size=sz))
+    if array.size(oldT) > keepS
+        label.delete(array.shift(oldT))
+
+var table tb = table.new(pos, 2, 8, bgcolor=color.new(#131722, 10), border_width=1, border_color=color.new(color.gray, 70))
+cell(int c, int r, string s, color k) => table.cell(tb, c, r, s, text_color=k, text_size=sz, text_halign=text.align_left)
+
+if barstate.islast and showT
+    float up = na
+    float dn = na
+    if array.size(levs) > 0
+        for v in levs
+            if v.hi and v.p > close
+                up := na(up) ? v.p : math.min(up, v.p)
+            if not v.hi and v.p < close
+                dn := na(dn) ? v.p : math.max(dn, v.p)
+    cell(0, 0, "Nearest above", color.silver)
+    cell(1, 0, na(up) ? "-" : str.tostring(up, format.mintick) + "  (" + str.tostring((up - close) / atr, "0.0") + " ATR)", cDn)
+    cell(0, 1, "Nearest below", color.silver)
+    cell(1, 1, na(dn) ? "-" : str.tostring(dn, format.mintick) + "  (" + str.tostring((close - dn) / atr, "0.0") + " ATR)", cUp)
+    cell(0, 2, "Last sweep", color.silver)
+    cell(1, 2, na(lastB) ? "-" : (lastD < 0 ? "highs, " : lastD > 0 ? "lows, " : "both, ") + str.tostring(bar_index - lastB) + " bars ago", color.white)
+    cell(0, 3, "Sweeps", color.silver)
+    cell(1, 3, str.tostring(nSw), color.white)
+    cell(0, 4, "Reversed 1 ATR first", color.silver)
+    cell(1, 4, pct(array.get(stat, 0), array.get(stat, 1)), color.white)
+
+alertcondition(swH, "Highs swept", "Liquidity above a swing high was swept and the bar closed back below")
+alertcondition(swL, "Lows swept", "Liquidity below a swing low was swept and the bar closed back above")
+alertcondition(brH, "Level above broken", "Price closed above a swing high")
+alertcondition(brL, "Level below broken", "Price closed below a swing low")
+plot(swL ? 1 : swH ? -1 : 0, "Sweep signal", display=display.data_window)

@@ -1,0 +1,121 @@
+//@version=6
+// (c) alblanz
+indicator("Candle Range Theory HTF [alblanz]", "CRT HTF [alblanz]", overlay=true, max_lines_count=500, max_labels_count=500, max_boxes_count=300)
+
+grpR   = "Candle range"
+autoTf = input.bool(true, "Choose the higher timeframe automatically", group=grpR)
+manTf  = input.timeframe("240", "Higher timeframe (manual)", group=grpR)
+minAtr = input.float(0.5, "Minimum range of the first candle (x ATR 14 of that timeframe)", minval=0, step=0.1, group=grpR)
+keep   = input.int(8, "Setups kept on the chart", minval=1, maxval=40, group=grpR)
+
+grpS  = "Style"
+szIn  = input.string("small", "Text size", options=["tiny", "small", "normal", "large", "huge"], group=grpS)
+showT = input.bool(true, "Show table", group=grpS)
+tPos  = input.string("top right", "Table position", options=["top left", "top right", "bottom left", "bottom right"], group=grpS)
+cUp   = input.color(#26a69a, "Bullish", group=grpS)
+cDn   = input.color(#ef5350, "Bearish", group=grpS)
+sz  = szIn == "tiny" ? size.tiny : szIn == "normal" ? size.normal : szIn == "large" ? size.large : szIn == "huge" ? size.huge : size.small
+pos = tPos == "top left" ? position.top_left : tPos == "bottom left" ? position.bottom_left : tPos == "bottom right" ? position.bottom_right : position.top_right
+
+tfs = timeframe.in_seconds()
+htf = autoTf ? (tfs <= 60 ? "15" : tfs <= 300 ? "60" : tfs <= 1800 ? "240" : tfs <= 7200 ? "1D" : tfs <= 43200 ? "1W" : "1M") : manTf
+ok  = timeframe.in_seconds(htf) > tfs
+tfN = htf == "15" ? "15m" : htf == "60" ? "1h" : htf == "240" ? "4h" : htf
+
+// completed higher timeframe candles only: index 1 is the last closed one, so nothing repaints
+[aH, aL, bH, bL, bC, bT, aT, atrH] = request.security(syminfo.tickerid, htf, [high[2], low[2], high[1], low[1], close[1], time[1], time[2], ta.atr(14)[2]], lookahead=barmerge.lookahead_on)
+chg   = ta.change(bT)
+isNew = ok and chg != 0 and not na(atrH)
+
+type Setup
+    int   dir
+    float hi
+    float lo
+    float ext
+    bool  midDone
+    bool  counted
+    line  lh
+    line  ll
+    line  lm
+    label lb
+    box   bx
+    bool  open
+
+var array<Setup> sets = array.new<Setup>()
+var int nAll = 0
+var int nMid = 0
+var int nMidBase = 0
+var int nFull = 0
+var int nDone = 0
+
+swH  = bH > aH
+swL  = bL < aL
+crt  = isNew and aH - aL >= minAtr * atrH and swH != swL and bC < aH and bC > aL
+dirN = crt ? (swH ? -1 : 1) : 0
+
+// ---------- follow the open setups
+n = array.size(sets)
+if n > 0
+    for i = 0 to n - 1
+        s = array.get(sets, i)
+        if s.open
+            m = (s.hi + s.lo) / 2
+            line.set_x2(s.lh, time)
+            line.set_x2(s.ll, time)
+            line.set_x2(s.lm, time)
+            fail = s.dir > 0 ? low < s.ext : high > s.ext
+            if not fail and not s.midDone and (s.dir > 0 ? high >= m : low <= m)
+                s.midDone := true
+                if s.counted
+                    nMid += 1
+            full = not fail and (s.dir > 0 ? high >= s.hi : low <= s.lo)
+            if fail or full
+                s.open := false
+                nDone += 1
+                if full
+                    nFull += 1
+                label.set_text(s.lb, label.get_text(s.lb) + (full ? ", target reached" : ", invalidated"))
+
+if crt
+    nAll += 1
+    m = (aH + aL) / 2
+    c = dirN > 0 ? cUp : cDn
+    already = dirN > 0 ? bC >= m : bC <= m
+    if not already
+        nMidBase += 1
+    b1 = box.new(aT, aH, bT, aL, xloc=xloc.bar_time, bgcolor=color.new(c, 85), border_color=color.new(c, 50))
+    l1 = line.new(aT, aH, time, aH, xloc=xloc.bar_time, color=c, style=dirN > 0 ? line.style_dashed : line.style_solid)
+    l2 = line.new(aT, aL, time, aL, xloc=xloc.bar_time, color=c, style=dirN > 0 ? line.style_solid : line.style_dashed)
+    l3 = line.new(aT, m, time, m, xloc=xloc.bar_time, color=color.gray, style=line.style_dotted)
+    lb = label.new(time, dirN > 0 ? bL : bH, tfN + " CRT " + (dirN > 0 ? "bullish" : "bearish"), xloc=xloc.bar_time, color=color.new(c, 100), textcolor=c, size=sz, style=dirN > 0 ? label.style_label_up : label.style_label_down)
+    array.push(sets, Setup.new(dirN, aH, aL, dirN > 0 ? bL : bH, already, not already, l1, l2, l3, lb, b1, true))
+    if array.size(sets) > keep
+        o = array.shift(sets)
+        line.delete(o.lh)
+        line.delete(o.ll)
+        line.delete(o.lm)
+        label.delete(o.lb)
+        box.delete(o.bx)
+
+pct(int a, int b) => b > 0 ? str.tostring(math.round(100.0 * a / b)) + "%" : "-"
+
+var table tb = table.new(pos, 2, 8, bgcolor=color.new(#131722, 10), border_width=1, border_color=color.new(color.gray, 70))
+cell(int c, int r, string s, color k) => table.cell(tb, c, r, s, text_color=k, text_size=sz, text_halign=text.align_left)
+
+[h1, l1n, hh, ll] = request.security(syminfo.tickerid, htf, [high[1], low[1], high, low], lookahead=barmerge.lookahead_off)
+if barstate.islast and showT
+    st = not ok ? "pick a higher timeframe" : hh > h1 and ll < l1n ? "both sides taken" : hh > h1 ? (close < h1 ? "high swept, back inside" : "above the range") : ll < l1n ? (close > l1n ? "low swept, back inside" : "below the range") : "inside the range"
+    cell(0, 0, "Range timeframe", color.silver)
+    cell(1, 0, tfN, color.white)
+    cell(0, 1, "Forming candle", color.silver)
+    cell(1, 1, st, str.startswith(st, "high") ? cDn : str.startswith(st, "low") ? cUp : color.white)
+    cell(0, 2, "Setups found", color.silver)
+    cell(1, 2, str.tostring(nAll), color.white)
+    cell(0, 3, "Reached 50% first", color.silver)
+    cell(1, 3, pct(nMid, nMidBase), color.white)
+    cell(0, 4, "Reached opposite side", color.silver)
+    cell(1, 4, pct(nFull, nDone), color.white)
+
+alertcondition(crt and dirN > 0, "Bullish CRT", "Higher timeframe candle swept the low and closed back inside the range")
+alertcondition(crt and dirN < 0, "Bearish CRT", "Higher timeframe candle swept the high and closed back inside the range")
+plot(dirN, "CRT signal", display=display.data_window)
